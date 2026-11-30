@@ -1,31 +1,20 @@
-/venv
 /vendor
-/vendor/*
 /.idea
-/.idea/*
 /.vscode
-/.vscode/*
 /.DS_Store
 /.env.*
 !.env.example
 *.env
-.env.hub*
-*mtpo-backend
 *.log
-*myapp
 *.pem
 *.crt
 *.key
 *.csr
 certs/
 /secrets/
-/cursor
 
 # Generated gRPC / Postman test outputs
 tests/grpc/reports/
 tests/postman/reports/
 tests/grpc/runchecks-live.json
 tests/grpc/runchecks-live-*.json
-tests/grpc/runchecks-live-targeted.json
-tests/grpc/runchecks-live-targeted-meta.json
-tests/grpc/runchecks-live-storage-rates.json

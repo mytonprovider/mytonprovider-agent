@@ -81,32 +81,34 @@ func PushRunChecks(
 
 	ts := strconv.FormatInt(time.Now().UnixNano(), 10)
 
-	jobLine := buildFlatJSON(jobID, agentID, location, finishedUnix, durationMs, total, validTotal, total-validTotal, reasonTotals)
+	jobLine := buildFlatJSON(jobID, agentID, location, "", finishedUnix, durationMs, total, validTotal, total-validTotal, reasonTotals)
 
+	// job_id and storage_ip stay in the line: as labels they would open new streams on every pass.
 	streams := []streamEntry{
 		{
 			Stream: map[string]string{
 				"job":      "runchecks",
 				"event":    "job",
-				"job_id":   jobID,
 				"agent_id": agentID,
 			},
 			Values: [][]string{{ts, jobLine}},
 		},
 	}
 
+	var ipValues [][]string
 	for ip, counts := range ipReason {
 		v, inv := countValidInvalid(counts)
-		line := buildFlatJSON(jobID, agentID, location, finishedUnix, durationMs, v+inv, v, inv, counts)
+		line := buildFlatJSON(jobID, agentID, location, ip, finishedUnix, durationMs, v+inv, v, inv, counts)
+		ipValues = append(ipValues, []string{ts, line})
+	}
+	if len(ipValues) > 0 {
 		streams = append(streams, streamEntry{
 			Stream: map[string]string{
-				"job":        "runchecks",
-				"event":      "ip",
-				"job_id":     jobID,
-				"storage_ip": ip,
-				"agent_id":   agentID,
+				"job":      "runchecks",
+				"event":    "ip",
+				"agent_id": agentID,
 			},
-			Values: [][]string{{ts, line}},
+			Values: ipValues,
 		})
 	}
 
@@ -146,7 +148,7 @@ func countValidInvalid(byReason map[string]int) (valid, invalid int) {
 	return valid, invalid
 }
 
-func buildFlatJSON(jobID, agentID, location string, finishedUnix, durationMs int64, total, valid, invalid int, byReason map[string]int) string {
+func buildFlatJSON(jobID, agentID, location, storageIP string, finishedUnix, durationMs int64, total, valid, invalid int, byReason map[string]int) string {
 	m := map[string]interface{}{
 		"job_id":        jobID,
 		"agent_id":      agentID,
@@ -156,6 +158,9 @@ func buildFlatJSON(jobID, agentID, location string, finishedUnix, durationMs int
 		"total":         total,
 		"valid":         valid,
 		"invalid":       invalid,
+	}
+	if storageIP != "" {
+		m["storage_ip"] = storageIP
 	}
 	for _, name := range providerchecksv1.ReasonCode_name {
 		k := "n_" + name

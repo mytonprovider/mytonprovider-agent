@@ -7,9 +7,9 @@
 /.vscode/*
 /.DS_Store
 /.env.*
+!.env.example
 *.env
 .env.hub*
-!.env.hub.example
 *mtpo-backend
 *.log
 *myapp
@@ -18,11 +18,8 @@
 *.key
 *.csr
 certs/
+/secrets/
 /cursor
-
-# Local observability stack: optional bind-mount data / secrets (compose uses named volumes by default)
-/observability/prometheus-grafana/data/
-/observability/prometheus-grafana/.env
 
 # Generated gRPC / Postman test outputs
 tests/grpc/reports/

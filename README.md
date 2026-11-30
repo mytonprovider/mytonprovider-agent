@@ -1,24 +1,121 @@
 # mytonprovider-agent
 
-**[Русская версия](README.ru.md)**
+Check agent for [mytonprovider.org](https://mytonprovider.org): gRPC service (`RunChecks`, `RunStorageRates`, `RequestStorageInfo`) over TLS, ADNL transport to providers, Prometheus metrics and RunChecks summaries for Loki. The coordinator from [mytonprovider-backend](https://github.com/mytonprovider/mytonprovider-backend) calls it. On a server the agent runs with Grafana Alloy next to it, which pushes the agent's logs, metrics and summaries to the monitoring server.
 
-Check agent for [mytonprovider.org](https://mytonprovider.org): gRPC service (`RunChecks`, `RunStorageRates`), ADNL transport to providers, optional Prometheus metrics and Loki push. The coordinator from [mytonprovider-backend](https://github.com/mytonprovider/mytonprovider-backend) calls it over gRPC with TLS.
+## Run on a server
 
-## Repository layout
+The server needs Docker with the compose plugin and these files from the repository root: `compose.yaml`, `config.alloy`, `.env.example`. The agent image is published by the `publish` job in `CI` after checks on every push to `master`: `ghcr.io/mytonprovider/mytonprovider-agent:<tag>`, the tag is the first 7 characters of the commit.
 
+```bash
+cp .env.example .env
+chmod 600 .env
+nano .env
+mkdir secrets
 ```
-├── cmd/agent/          # entrypoint
-├── internal/           # checks, gRPC server, ADNL transport, metrics
-├── contracts/          # proto + generated Go (separate Go module)
-├── deploy/             # Docker Compose for VPS
-├── observability/      # local Prometheus + Grafana + Loki (dev)
-├── tests/              # gRPC and Postman tests
-└── Taskfile.yml        # proto, tests, deploy tasks
+
+Put `server.crt` and `server.key` (see [TLS](#tls)) into `secrets/` and run `chmod 644` on both: the image runs as user `app`, and a root-owned key with mode `600` fails with `open /run/secrets/server.key: permission denied`, the container restart-loops and the coordinator gets `connection refused`.
+
+```bash
+docker compose up -d
+docker compose ps
+docker compose logs agent --tail 5
 ```
+
+The agent log shows `agent gRPC server started`, then `RunChecks completed` and `RunStorageRates completed` on requests from the coordinator.
+
+Update: set the new tag in `AGENT_IMAGE` in `.env` and run `docker compose up -d`; it also applies any other change in `.env`, while a plain restart keeps the old environment. A change in `config.alloy` is applied by `docker compose restart alloy`. Alloy finds the agent by the compose project `mytonprovider-agent` set in `compose.yaml`, so do not override it with `-p`.
+
+## Keys
+
+`.env.example` lists every key with an example value.
+
+| Key | Meaning |
+|-----|---------|
+| `AGENT_IMAGE` | agent image with its tag |
+| `AGENT_ID` | agent name: returned in every response and written to the logs and summaries; also the user on the monitoring server |
+| `AGENT_LOCATION` | agent location, returned in every response |
+| `AGENT_AUTH_TOKEN` | token the coordinator sends; matches `AGENT_AUTH_TOKEN` of mytonprovider-backend |
+| `AGENT_TLS_CERT_FILE`, `AGENT_TLS_KEY_FILE` | certificate and key inside the container, `/run/secrets/server.crt` and `/run/secrets/server.key` |
+| `AGENT_LISTEN_ADDR`, `AGENT_GRPC_PORT` | gRPC address inside the container, keep `:8443` as `compose.yaml` publishes container port 8443; the host port for it |
+| `AGENT_ADNL_PORT` | UDP port for ADNL; keep `16167`, as `compose.yaml` maps it to container port 16167; do not share it with the coordinator on the same host |
+| `AGENT_ADNL_KEY` | optional fixed ADNL key seed, 64 hex chars; empty means a new key on every start |
+| `AGENT_MAX_CONCURRENT_PROVIDERS`, `AGENT_MAX_CONCURRENT_BAGS`, `AGENT_MAX_CONCURRENT_RATES` | parallel providers, contracts of one provider, and `GetStorageRates` calls |
+| `AGENT_PIECE_MIN_BPS`, `AGENT_PIECE_TIMEOUT_CAP_MS` | floor throughput and upper bound for the `GetPiece` timeout |
+| `AGENT_TON_CONFIG_URL` | TON global config |
+| `MONITORING_URL` | monitoring server, `https://grafana.mytonprovider.org`; a test server has its own |
+| `MONITORING_PASSWORD` | password of `AGENT_ID` in `nginx/htpasswd` of [mytongrafana](https://github.com/mytonprovider/mytongrafana) |
+
+`AGENT_METRICS_LISTEN_ADDR` and `AGENT_LOKI_URL` are set in `compose.yaml`: they connect the agent to Alloy.
+
+## Logs, metrics and summaries
+
+Alloy pushes with Basic auth, user `AGENT_ID` and password `MONITORING_PASSWORD`:
+
+- the agent container log, read through the Docker socket, to `MONITORING_URL/loki/api/v1/push`, labels `service` and `agent_id`;
+- metrics scraped from `agent:9090` every 15 s, to `MONITORING_URL/prometheus/api/v1/write`, label `agent_id`;
+- RunChecks summaries, which the agent pushes to Alloy at `alloy:3100` after each `RunChecks`, to the same Loki with the agent's timestamps.
+
+If the monitoring server is unreachable, metrics wait in the write-ahead log on the `alloy-data` volume for up to 8 hours. Logs and summaries are retried for about 8 minutes, so in a longer outage its earlier part never reaches Loki; the agent log also stays in Docker, `docker compose logs agent`, up to 10 files of 100 MB. A failed summary push never fails `RunChecks`: the agent only logs a warning.
+
+## TLS
+
+The agent needs a TLS certificate and key at startup. Use your own CA, usually on the coordinator host, and issue a certificate per agent with an IP SAN. The IP must match what the coordinator uses in `AGENT_ENDPOINTS`.
+
+CA, once:
+
+```bash
+mkdir -p certs/ca
+openssl genrsa -out certs/ca/ca.key 4096
+openssl req -x509 -new -nodes -key certs/ca/ca.key -sha256 -days 3650 -out certs/ca/ca.crt -subj "/CN=mytonprovider-root-ca"
+```
+
+Keep `certs/ca/ca.key` private: never commit it and never copy it to a server. The coordinator's gRPC client trusts `ca.crt`.
+
+Certificate for an agent:
+
+```bash
+issue_agent() {
+  local name="$1" ip="$2"
+  mkdir -p "certs/${name}"
+  cat > "certs/${name}/openssl.cnf" <<EOF
+[req]
+distinguished_name = dn
+req_extensions = v3_req
+prompt = no
+[dn]
+CN = ${name}
+[v3_req]
+subjectAltName = @alt_names
+extendedKeyUsage = serverAuth
+keyUsage = digitalSignature,keyEncipherment
+[alt_names]
+IP.1 = ${ip}
+EOF
+  openssl genrsa -out "certs/${name}/server.key" 2048
+  openssl req -new -key "certs/${name}/server.key" -out "certs/${name}/server.csr" -config "certs/${name}/openssl.cnf"
+  openssl x509 -req -in "certs/${name}/server.csr" -CA certs/ca/ca.crt -CAkey certs/ca/ca.key -CAcreateserial \
+    -out "certs/${name}/server.crt" -days 365 -sha256 -extensions v3_req -extfile "certs/${name}/openssl.cnf"
+}
+issue_agent agent-eu 203.0.113.10
+```
+
+Check the SAN on the server: `openssl x509 -in secrets/server.crt -noout -ext subjectAltName`.
+
+Moving to a new coordinator: put its `server.crt` and `server.key` into `secrets/` with `chmod 644`, set its token in `AGENT_AUTH_TOKEN`, add this agent's IP to `AGENT_ENDPOINTS` on the coordinator, then `docker compose up -d --force-recreate agent`.
+
+## gRPC health
+
+The standard `grpc.health.v1.Health` service runs on the same TLS port and does not require the coordinator's `Authorization: Bearer` header. After startup the service `""` is `SERVING`; on shutdown it turns `NOT_SERVING` before the TON transport closes.
+
+```bash
+grpc_health_probe -addr=127.0.0.1:${AGENT_GRPC_PORT:-8443} -tls -tls-no-verify
+```
+
+The server enables HTTP/2 keepalive, about one ping per minute to idle clients, so NAT and firewalls drop long-lived connections less often.
 
 ## Development
 
-**Prerequisites:** Go 1.26+, [Task](https://taskfile.dev), `grpcurl`, `openssl`, `protoc` (for `task proto:gen`).
+**Prerequisites:** Go 1.26+, [Task](https://taskfile.dev), `grpcurl`, `rg`, `openssl`, `protoc` (for `task proto:gen`).
 
 ```bash
 # Regenerate protobuf (after editing contracts/proto)
@@ -35,124 +132,9 @@ In another terminal — gRPC smoke tests (agent must already be running):
 task test:smoke
 ```
 
-Live checks against real TON data: [tests/grpc/README.md](tests/grpc/README.md) · [RU](tests/grpc/README.ru.md).
+Live checks against real TON data: [tests/grpc/README.md](tests/grpc/README.md).
 
-## Docker deploy (VPS)
-
-Docs: [EN](deploy/README.md) · [RU](deploy/README.ru.md). The image is published by the `publish` job in `CI` after checks on every push to `master`: `ghcr.io/mytonprovider/mytonprovider-agent:<tag>`, the tag is the first 7 characters of the commit. Manual `task image:build:push` stays as a fallback.
-
-```bash
-# VPS
-task hub:init && nano deploy/.env.hub && task hub:stack:up
-```
-
-**Agent build on VPS** (dev / debugging only):
-
-```bash
-task deploy:init
-nano deploy/.env
-task deploy:up
-```
-
-## Local observability
-
-Prometheus + Grafana + Loki for development: [EN](observability/prometheus-grafana/README.md) · [RU](observability/prometheus-grafana/README.ru.md).
-
-## TLS setup (no DNS)
-
-This service expects TLS cert and key files at startup. Use your own CA (usually on the **coordinator** host) and issue per-agent server certificates with matching **IP SAN** entries.
-
-**Important:** SAN IP must match what the coordinator uses in `AGENT_ENDPOINTS`. For **Tailscale**, use the Tailscale IPv4 (`100.x.x.x`), not necessarily the VPS public IP.
-
-After copying to an agent: `chmod 644` on `server.key` — see [deploy/secrets/README.md](deploy/secrets/README.md).
-
-### 1) Generate CA (once, on coordinator)
-
-```bash
-mkdir -p certs/ca
-openssl genrsa -out certs/ca/ca.key 4096
-openssl req -x509 -new -nodes -key certs/ca/ca.key -sha256 -days 3650 -out certs/ca/ca.crt -subj "/CN=mytonprovider-root-ca"
-```
-
-Keep `certs/ca/ca.key` private. Never commit it to git.
-
-### 2) Issue server cert for agent IP
-
-Create OpenSSL config for each agent. Replace `203.0.113.10` with the IP from `AGENT_ENDPOINTS` (public or Tailscale):
-
-```bash
-cat > certs/agent-eu.cnf <<'EOF'
-[req]
-distinguished_name = dn
-req_extensions = v3_req
-prompt = no
-
-[dn]
-CN = agent-eu
-
-[v3_req]
-subjectAltName = @alt_names
-extendedKeyUsage = serverAuth
-keyUsage = digitalSignature,keyEncipherment
-
-[alt_names]
-IP.1 = 203.0.113.10
-EOF
-```
-
-Generate key/csr and sign with your CA:
-
-```bash
-mkdir -p certs/agent-eu
-openssl genrsa -out certs/agent-eu/server.key 2048
-openssl req -new -key certs/agent-eu/server.key -out certs/agent-eu/server.csr -config certs/agent-eu.cnf
-openssl x509 -req -in certs/agent-eu/server.csr -CA certs/ca/ca.crt -CAkey certs/ca/ca.key -CAcreateserial -out certs/agent-eu/server.crt -days 365 -sha256 -extensions v3_req -extfile certs/agent-eu.cnf
-```
-
-### 3) Runtime env for agent container
-
-```bash
-AGENT_LISTEN_ADDR=:8443
-AGENT_ID=agent-eu
-AGENT_LOCATION=eu
-AGENT_AUTH_TOKEN=replace_with_long_random_token
-AGENT_TLS_CERT_FILE=/run/secrets/server.crt
-AGENT_TLS_KEY_FILE=/run/secrets/server.key
-AGENT_MAX_CONCURRENT_PROVIDERS=30
-# RunStorageRates / DHT + provider transport (do not share UDP port with coordinator on same host)
-AGENT_TON_CONFIG_URL=https://ton-blockchain.github.io/global.config.json
-AGENT_ADNL_PORT=16167
-# Optional: 64 hex chars = 32-byte Ed25519 seed; if unset, a random key is generated at startup
-# AGENT_ADNL_KEY=
-# Optional: parallel GetStorageRates cap; if unset, uses AGENT_MAX_CONCURRENT_PROVIDERS
-# AGENT_MAX_CONCURRENT_RATES=
-# Optional: after each RunChecks, push summary rows to Loki (Grafana tables). No trailing slash. Example: http://127.0.0.1:3100
-# AGENT_LOKI_URL=http://127.0.0.1:3100
-# Optional: Prometheus /metrics (HTTP). Empty = disabled. Use 0.0.0.0:9090 so Prometheus-in-Docker can scrape via host.docker.internal (127.0.0.1 is host-only).
-# AGENT_METRICS_LISTEN_ADDR=0.0.0.0:9090
-```
-
-Copy to `deploy/secrets/` on the agent host, then `chmod 644 server.crt server.key`. Files are mounted read-only at `/run/secrets/`.
-
-### 4) gRPC health (`grpc.health.v1.Health`)
-
-The agent registers the standard **gRPC Health Checking** service on the same TLS port as `RunChecks` / `RunStorageRates`.
-
-- **`grpc.health.v1.Health/Check`** does **not** require the coordinator `Authorization: Bearer` header (so probes can stay tokenless).
-- After successful startup the overall service name `""` is **`SERVING`**; on process shutdown cleanup sets **`NOT_SERVING`** before closing TON transport.
-
-Example with [grpc_health_probe](https://github.com/grpc-ecosystem/grpc-health-probe) against a test agent (adjust CA / `-tls-no-verify` for your setup):
-
-```bash
-grpc_health_probe -addr=127.0.0.1:8443 -tls -tls-no-verify
-```
-
-The gRPC server also enables **HTTP/2 keepalive** (server pings idle clients about once per minute; clients may ping at most about every 10s when `PermitWithoutStream` applies) so long-lived connections are less likely to be dropped by NAT/firewalls.
-
-### 5) Coordinator trust
-
-Coordinator gRPC client must trust the CA cert (`ca.crt`) that signed agent server certs.
-Do not copy CA private key to any server.
+Build and push the image by hand, as a fallback to `CI`: `docker login ghcr.io`, then `AGENT_IMAGE=ghcr.io/mytonprovider/mytonprovider-agent:<tag> task image:build:push` (or `task image:build` and `task image:push` separately).
 
 ## License
 

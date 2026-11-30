@@ -7,7 +7,6 @@
 
 # Test artifacts / local reports
 tests/
-observability/prometheus-grafana/data/
 
 # Local env / secrets
 **/.env

@@ -1,0 +1,42 @@
+name: mytonprovider-agent
+
+x-service: &service
+  restart: unless-stopped
+  logging:
+    driver: json-file
+    options:
+      max-size: "100m"
+      max-file: "10"
+      compress: "true"
+
+services:
+  agent:
+    <<: *service
+    image: ${AGENT_IMAGE:?}
+    env_file:
+      - .env
+    environment:
+      # config.alloy scrapes agent:9090 and receives the RunChecks summaries on alloy:3100
+      AGENT_METRICS_LISTEN_ADDR: ":9090"
+      AGENT_LOKI_URL: http://alloy:3100
+    ports:
+      - "${AGENT_GRPC_PORT:-8443}:8443/tcp"
+      - "${AGENT_ADNL_PORT:-16167}:16167/udp"
+    volumes:
+      - ./secrets:/run/secrets:ro
+
+  alloy:
+    <<: *service
+    image: grafana/alloy:v1.22.0
+    environment:
+      AGENT_ID: "${AGENT_ID:?}"
+      MONITORING_URL: "${MONITORING_URL:?}"
+      MONITORING_PASSWORD: "${MONITORING_PASSWORD:?}"
+    volumes:
+      - ./config.alloy:/etc/alloy/config.alloy:ro
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      # read positions of the agent log and the metrics WAL survive a recreated container
+      - alloy-data:/var/lib/alloy/data
+
+volumes:
+  alloy-data:

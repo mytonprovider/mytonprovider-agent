@@ -1,0 +1,72 @@
+// Logs, metrics and RunChecks summaries of the agent, pushed to the monitoring server.
+// AGENT_ID is the same value the agent puts into its RunChecks streams as agent_id;
+// it is also the htpasswd user on the monitoring server, MONITORING_PASSWORD is its password.
+
+discovery.docker "agent" {
+  host = "unix:///var/run/docker.sock"
+
+  // Docker ANDs the values of one filter; a service named agent may exist in another project.
+  filter {
+    name   = "label"
+    values = ["com.docker.compose.project=mytonprovider-agent", "com.docker.compose.service=agent"]
+  }
+}
+
+discovery.relabel "agent" {
+  targets = []
+
+  rule {
+    source_labels = ["__meta_docker_container_label_com_docker_compose_service"]
+    target_label  = "service"
+  }
+}
+
+loki.source.docker "agent" {
+  host          = "unix:///var/run/docker.sock"
+  targets       = discovery.docker.agent.targets
+  labels        = {agent_id = sys.env("AGENT_ID")}
+  relabel_rules = discovery.relabel.agent.rules
+  forward_to    = [loki.write.grafana.receiver]
+}
+
+// AGENT_LOKI_URL of the agent points here; its streams already carry job, event and agent_id
+loki.source.api "runchecks" {
+  http {
+    listen_port = 3100
+  }
+
+  // otherwise Alloy stamps the entries with its own receive time
+  use_incoming_timestamp = true
+  forward_to             = [loki.write.grafana.receiver]
+}
+
+loki.write "grafana" {
+  endpoint {
+    url = sys.env("MONITORING_URL") + "/loki/api/v1/push"
+
+    basic_auth {
+      username = sys.env("AGENT_ID")
+      password = sys.env("MONITORING_PASSWORD")
+    }
+  }
+}
+
+prometheus.scrape "agent" {
+  targets         = [{"__address__" = "agent:9090"}]
+  job_name        = "mytonprovider-agent"
+  scrape_interval = "15s"
+  forward_to      = [prometheus.remote_write.grafana.receiver]
+}
+
+prometheus.remote_write "grafana" {
+  endpoint {
+    url = sys.env("MONITORING_URL") + "/prometheus/api/v1/write"
+
+    basic_auth {
+      username = sys.env("AGENT_ID")
+      password = sys.env("MONITORING_PASSWORD")
+    }
+  }
+
+  external_labels = {agent_id = sys.env("AGENT_ID")}
+}

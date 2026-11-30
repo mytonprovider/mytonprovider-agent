@@ -21,7 +21,7 @@ services:
       AGENT_LOKI_URL: http://alloy:3100
     ports:
       - "${AGENT_GRPC_PORT:-8443}:8443/tcp"
-      - "${AGENT_ADNL_PORT:-16167}:16167/udp"
+      - "${AGENT_ADNL_PORT:-16167}:${AGENT_ADNL_PORT:-16167}/udp"
     volumes:
       - ./secrets:/run/secrets:ro
 

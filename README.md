@@ -37,7 +37,7 @@ Update: set the new tag in `AGENT_IMAGE` in `.env` and run `docker compose up -d
 | `AGENT_AUTH_TOKEN` | token the coordinator sends; matches `AGENT_AUTH_TOKEN` of mytonprovider-backend |
 | `AGENT_TLS_CERT_FILE`, `AGENT_TLS_KEY_FILE` | certificate and key inside the container, `/run/secrets/server.crt` and `/run/secrets/server.key` |
 | `AGENT_LISTEN_ADDR`, `AGENT_GRPC_PORT` | gRPC address inside the container, keep `:8443` as `compose.yaml` publishes container port 8443; the host port for it |
-| `AGENT_ADNL_PORT` | UDP port for ADNL; keep `16167`, as `compose.yaml` maps it to container port 16167; do not share it with the coordinator on the same host |
+| `AGENT_ADNL_PORT` | UDP port for ADNL, published on the host under the same number; do not share it with the coordinator on the same host |
 | `AGENT_ADNL_KEY` | optional fixed ADNL key seed, 64 hex chars; empty means a new key on every start |
 | `AGENT_MAX_CONCURRENT_PROVIDERS`, `AGENT_MAX_CONCURRENT_BAGS`, `AGENT_MAX_CONCURRENT_RATES` | parallel providers, contracts of one provider, and `GetStorageRates` calls |
 | `AGENT_PIECE_MIN_BPS`, `AGENT_PIECE_TIMEOUT_CAP_MS` | floor throughput and upper bound for the `GetPiece` timeout |

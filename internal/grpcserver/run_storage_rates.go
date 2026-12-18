@@ -18,7 +18,7 @@ import (
 
 const (
 	maxStorageRatesPubkeys = 4096
-	defaultRatesQueryMs    = uint32(14_000) // align with coordinator providerResponseTimeout
+	defaultRatesQueryMs    = uint32(14_000) // same as the backend's provider response timeout
 )
 
 func withStorageRatesTotalTimeout(ctx context.Context, timeouts *providerchecksv1.StorageRatesTimeouts) (context.Context, context.CancelFunc) {
@@ -166,7 +166,7 @@ func (s *service) fetchOneStorageRate(
 	qctx, qcancel := context.WithTimeout(ctx, perQuery)
 	defer qcancel()
 
-	rates, err := s.ratesTransport.Client().GetStorageRates(qctx, key, querySize)
+	rates, err := s.ratesTransport.GetStorageRates(qctx, key, querySize)
 	row.LatencyMs = uint32(time.Since(t0).Milliseconds())
 	if err != nil {
 		row.Details = err.Error()

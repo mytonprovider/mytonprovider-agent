@@ -174,7 +174,7 @@ func (s *service) fetchOneStorageInfo(
 	qctx, qcancel := context.WithTimeout(ctx, perQuery)
 	defer qcancel()
 
-	info, err := s.ratesTransport.Client().RequestStorageInfo(qctx, key, contractAddr, q.GetByteToProof())
+	info, err := s.ratesTransport.RequestStorageInfo(qctx, key, contractAddr, q.GetByteToProof())
 	row.LatencyMs = uint32(time.Since(t0).Milliseconds())
 	if err != nil {
 		row.Details = err.Error()

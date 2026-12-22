@@ -151,8 +151,6 @@ AGENT_MAX_CONCURRENT_PROVIDERS=30
 # RunStorageRates / DHT + provider transport (не делите UDP-порт с coordinator на одном хосте)
 AGENT_TON_CONFIG_URL=https://ton-blockchain.github.io/global.config.json
 AGENT_ADNL_PORT=16167
-# Опционально: 64 hex = 32-byte Ed25519 seed; иначе ключ генерируется при старте
-# AGENT_ADNL_KEY=
 # Опционально: лимит параллельных GetStorageRates; иначе AGENT_MAX_CONCURRENT_PROVIDERS
 # AGENT_MAX_CONCURRENT_RATES=
 # Опционально: после RunChecks — push сводок в Loki. Без trailing slash. Пример: http://127.0.0.1:3100

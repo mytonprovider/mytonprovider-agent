@@ -1,8 +1,6 @@
 package config
 
 import (
-	"crypto/ed25519"
-	"encoding/hex"
 	"fmt"
 	"os"
 	"strconv"
@@ -38,10 +36,8 @@ type Config struct {
 	PieceTimeoutCap time.Duration
 	// TonConfigURL is the TON global config URL for liteclient/DHT (RunStorageRates).
 	TonConfigURL string
-	// AdnlPort is the UDP port for ADNL (must not conflict with coordinator on the same host).
+	// AdnlPort is the UDP port for ADNL (must not be shared with another process on the same host).
 	AdnlPort string
-	// AdnlPrivateKey is used for the provider transport gateway (GetStorageRates).
-	AdnlPrivateKey ed25519.PrivateKey
 	// MaxConcurrentRates limits parallel GetStorageRates calls; 0 means use MaxConcurrentProviders.
 	MaxConcurrentRates int
 	// MetricsListenAddr is the TCP address for Prometheus /metrics (HTTP). Empty disables metrics.
@@ -116,24 +112,6 @@ func Load() (Config, error) {
 	}
 	if cfg.TLSKeyFile == "" {
 		return Config{}, fmt.Errorf("AGENT_TLS_KEY_FILE is required")
-	}
-
-	seedHex := strings.TrimSpace(os.Getenv("AGENT_ADNL_KEY"))
-	if seedHex != "" {
-		raw, err := hex.DecodeString(seedHex)
-		if err != nil {
-			return Config{}, fmt.Errorf("decode AGENT_ADNL_KEY: %w", err)
-		}
-		if len(raw) != ed25519.SeedSize {
-			return Config{}, fmt.Errorf("AGENT_ADNL_KEY must be %d hex chars (Ed25519 seed)", ed25519.SeedSize*2)
-		}
-		cfg.AdnlPrivateKey = ed25519.NewKeyFromSeed(raw)
-	} else {
-		_, priv, err := ed25519.GenerateKey(nil)
-		if err != nil {
-			return Config{}, fmt.Errorf("generate ADNL key: %w", err)
-		}
-		cfg.AdnlPrivateKey = priv
 	}
 
 	return cfg, nil
